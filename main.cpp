@@ -47,6 +47,8 @@
     bool crearHija(const mapa& m, const vector<Agente>& agentes, const NodoCBS& padre,
                int robot, const restriccion& r, NodoCBS& hija);
     bool cbs(const mapa& m, const vector<Agente>& agentes, vector<vector<int>>& solucion);
+    bool validarSolucion(const mapa& m, const vector<Agente>& agentes,
+                     const vector<vector<int>>& caminos);
 
 
     vector<int> vecinos(const mapa& m, int celda);
@@ -113,15 +115,28 @@
 
     vector<Agente> nuevos(n);
 
+    
     for (int i = 0; i < n; ++i) {
         int filaOrigen, colOrigen, filaDestino, colDestino;
 
-        if (!(f >> filaOrigen >> colOrigen >> filaDestino >> colDestino))
+                if (!(f >> filaOrigen >> colOrigen >> filaDestino >> colDestino))
             return false;
+
+        if (filaOrigen < 0 || filaOrigen >= m.alto || colOrigen < 0 || colOrigen >= m.ancho ||
+            filaDestino < 0 || filaDestino >= m.alto || colDestino < 0 || colDestino >= m.ancho) {
+            cout << "Robot " << i << ": origen o destino fuera del mapa" << endl;
+            return false;
+        }
 
         nuevos[i].origen = filaOrigen * m.ancho + colOrigen;
         nuevos[i].destino = filaDestino * m.ancho + colDestino;
+
+        if (!m.libre[nuevos[i].origen] || !m.libre[nuevos[i].destino]) {
+            cout << "Robot " << i << ": origen o destino en una pared" << endl;
+            return false;
+        }
     }
+   
 
     agentes.swap(nuevos);
     return true;
@@ -261,6 +276,8 @@
      raiz.coste = 0;
      raiz.caminos.clear();
      raiz.restricciones.resize(agentes.size());
+    
+
         for (const auto& agente : agentes) {
             vector<int> h = distanciasBFS(m, agente.destino);
             vector<int> camino = aEstrella(m, agente.origen, agente.destino, h, {});
@@ -295,18 +312,29 @@
 
         bool cbs(const mapa& m, const vector<Agente>& agentes, vector<vector<int>>& solucion) {
             NodoCBS raiz = crearRaiz(m, agentes);
-           
+            int costeMax = 50;
+
+          
             vector<NodoCBS> nodos; // para almacenar los nodos generados
             priority_queue<pair<int, int>, vector<pair<int, int>>, greater<>> abiertos;
             nodos.push_back(raiz);
             abiertos.push({raiz.coste, 0}); // almacenar el índice del nodo en el vector 'nodos'
             
+            for (const auto& cam : raiz.caminos)
+             if (cam.empty()) return false;   // algún robot no puede llegar ni estando solo
 
             while (!abiertos.empty()) {
                 NodoCBS actual = nodos[abiertos.top().second];
+                if (actual.coste > costeMax) {
+                    cout << "No hay solucion. Coste maximo alcanzado: " << costeMax << endl;
+                    return false;
+                }
                 abiertos.pop();
 
-
+                 if (raiz.coste > costeMax) {
+                cout << "No hay solucion. Coste maximo alcanzado: " << costeMax << endl;
+                return false;
+            }
 
                 conflicto c;
                 if (!primerconflicto(actual.caminos, c)) {
@@ -336,152 +364,98 @@
 
         
 
+        bool validarSolucion(const mapa& m, const vector<Agente>& agentes,
+                     const vector<vector<int>>& caminos){
 
+            if (caminos.size() != agentes.size()) {
+                cout << "Error: El numero de caminos no coincide con el numero de agentes." << endl;
+                return false; // El número de caminos no coincide con el número de agentes
+            }
+            
+            for (int i = 0; i<caminos.size(); i++){
+                if (caminos[i].front() != agentes[i].origen || caminos[i].back() != agentes[i].destino) {
+                    cout << "Error: El camino " << i << " no comienza o termina en los puntos correctos." << endl;
+                    return false; // El camino no comienza o termina en los puntos correctos
+                }
+                for (int j = 0; j < caminos[i].size(); j++) {
+                    if (!m.libre[caminos[i][j]]) {
+                        cout << "Error: El camino " << i << " pasa por una celda no libre." << endl;
+                        return false; // El camino pasa por una celda no libre
+                    }
+                }
+              
+                
+                // Conflictos entre el robot i y cada robot j posterior
+                for (int j = i + 1; j < caminos.size(); j++) {
+                    int tFin = max(caminos[i].size(), caminos[j].size());   // hasta el final del más largo
 
+                 for (int t = 0; t < tFin; t++) {
+                    // posición en t (si ya terminó, sigue en su última celda)
+                    int pi = (t < caminos[i].size()) ? caminos[i][t] : caminos[i].back();
+                    int pj = (t < caminos[j].size()) ? caminos[j][t] : caminos[j].back();
+                    
+                    if (pi == pj) {
+                        cout << "Error: El camino " << i << " y el camino " << j << " chocan en la celda " << pi << "." << endl;
+                        return false;                          // vértice
+                    }
 
+                    if (t > 0) {
+                        int pi_ant = (t - 1 < caminos[i].size()) ? caminos[i][t - 1] : caminos[i].back();
+                        int pj_ant = (t - 1 < caminos[j].size()) ? caminos[j][t - 1] : caminos[j].back();
+                        if (pi == pj_ant && pj == pi_ant) {
+                            cout << "Error: El camino " << i << " y el camino " << j << " chocan en las celdas " << pi << " y " << pj << "." << endl;
+                            return false;   // arista
+                    }
+                }
+                }
+                }
+                //cada paso es a una celda adyacente o esperar en la misma celda
+                for (int t = 1; t < caminos[i].size(); t++) {
+                    int celdaActual = caminos[i][t];
+                    int celdaAnterior = caminos[i][t - 1];
+                    vector<int> vecinosActuales = vecinos(m, celdaAnterior);
+                    vecinosActuales.push_back(celdaAnterior); // Incluir la opción de esperar en la misma celda
+                    if (find(vecinosActuales.begin(), vecinosActuales.end(), celdaActual) == vecinosActuales.end()) {
+                        cout << "Error: El camino " << i << " contiene un movimiento no válido." << endl;
+                        return false; // Movimiento no válido
+                    }
+                }
+            }   
+            return true;
 
-    int main() {
+                     }
+
         
     
-        string nombreMapa = "mapa_pasillo.txt";
-        string nombreAgentes = "agentes_pasillo.txt";
-        mapa m;
-        vector<Agente> agentes;
-        
-        if (!leerMapa(nombreMapa, m))
-         { cout << "No se pudo leer el mapa" << endl; return 1; }
+       int main() {
+    string nombreMapa = "mapa_pasillo.txt";
+    string nombreAgentes = "agentes_pared.txt";
+    mapa m;
+    vector<Agente> agentes;
 
-        
-        if (!leeragentes(nombreAgentes, m, agentes))
-         { cout << "No se pudo leer los agentes" << endl; return 1; }
+    if (!leerMapa(nombreMapa, m))           { cout << "No se pudo leer el mapa" << endl; return 1; }
+    if (!leeragentes(nombreAgentes, m, agentes)) { cout << "No se pudo leer los agentes" << endl; return 1; }
 
-        for (int i = 0; i < agentes.size(); i++) {
-            cout << "Agente " << i+1 << ": origen = " << agentes[i].origen
-                 << ", destino = " << agentes[i].destino << endl;
-        }
-
-        for (int i = 0; i < agentes.size(); i++) {
-            vector<int> v = vecinos(m, agentes[i].origen);
-            cout << "Vecinos del agente " << i+1 << " en la celda " << agentes[i].origen << ": ";
-            for (int j = 0; j < v.size(); j++) {
-                cout << v[j] << " ";
-            }
+   vector<vector<int>> solucion;
+    if (cbs(m, agentes, solucion)) {
+        for (int i = 0; i < solucion.size(); i++) {
+            cout << "Robot " << i << ": ";
+            for (int celda : solucion[i]) cout << celda << " ";
             cout << endl;
         }
-
-
-     for (int i = 0; i < m.alto * m.ancho; ++i) {
-     if (!m.libre[i]) continue;
-
-     vector<int> distancias = distanciasBFS(m, i);
-     cout << "Desde la celda " << i << ": ";
-
-     for (int j = 0; j < m.alto * m.ancho; ++j) {
-        cout << j << "=";
-        if (!m.libre[j]) {
-            cout << "# ";  // pared
-        } else if (distancias[j] == -1) {
-            cout << "X ";  // libre, pero inalcanzable
-        } else {
-            cout << distancias[j] << " ";
-        }
-     }
-     cout << endl;
-
-       
-    
-    }
-    vector<int> h = distanciasBFS(m, 2);
-    vector<int> camino = aEstrella(m, 5, 2, h,{});
-        for (int j = 0; j < camino.size(); ++j) {
-            cout << camino[j] << " ";
-        }
-        cout << endl;
-    vector<restriccion> r{{7,2}};
-    vector<int> camino2 = aEstrella(m, 5, 9, distanciasBFS(m,9),r);
-        for (int j = 0; j < camino2.size(); ++j) {
-            cout << camino2[j] << " ";
-        }
-        cout << endl;
-
-    vector<restriccion> r2 = { {9, 6} };
-    vector<int> camino3 = aEstrella(m, 5, 9, distanciasBFS(m, 9), r2);
-    for (int j = 0; j < camino3.size(); ++j) cout << camino3[j] << " ";
-    cout << endl;
-    
-    vector<restriccion> r3 = { {8,3,7} };
-    vector<int> camino4 = aEstrella(m, 5, 9, distanciasBFS(m, 9), r3);
-    for (int j = 0; j < camino4.size(); ++j) cout << camino4[j] << " ";
-    cout << endl;
-
-    vector<vector<int>> caminos;     // caminos[i] = camino del robot i (celda en t = 0, 1, 2...)
-
-    for (int i = 0; i < agentes.size(); i++) {
-        vector<int> h = distanciasBFS(m, agentes[i].destino);
-        caminos.push_back( aEstrella(m, agentes[i].origen, agentes[i].destino, h, {}) );
-    }
-
-    conflicto c;
-    if (primerconflicto(caminos, c))
-        cout << "Conflicto: robots " << c.a1 << " y " << c.a2
-            << ", celda " << c.celda << ", t = " << c.t << endl;
-    else
-        cout << "Sin conflictos" << endl;
-
-   
-    vector<vector<int>> prueba = { {6, 7}, {7, 6} };   // se intercambian entre t = 0 y t = 1
-
-    conflicto c2;
-    if (primerconflicto(prueba, c2))
-        cout << "Prueba arista: robots " << c2.a1 << " y " << c2.a2
-         << ", celda " << c2.celda << ", t = " << c2.t
-         << ", desde " << c2.desde << endl;
-    else
-        cout << "Prueba arista: sin conflictos" << endl;
-
-    
-    NodoCBS raiz = crearRaiz(m, agentes);
-    cout << "Coste raiz: " << raiz.coste << endl;
-
-    NodoCBS hijaA;
-    if (crearHija(m, agentes, raiz, 0, {7, 2}, hijaA))
-    cout << "Coste hija A: " << hijaA.coste << endl;   // esperado: 9
-
-    NodoCBS hijaB;
-    if (crearHija(m, agentes, raiz, 1, {7, 2}, hijaB))
-    cout << "Coste hija B: " << hijaB.coste << endl;
-
-
-    conflicto cA;
-    if (primerconflicto(hijaA.caminos, cA))
-       // imprime celda, t y desde
-        cout << "Conflicto hija A: robots " << cA.a1 << " y " << cA.a2
-            << ", celda " << cA.celda << ", t = " << cA.t
-            << ", desde " << cA.desde << endl;
-    
-    conflicto cB;
-    if (primerconflicto(hijaB.caminos, cB))
-        cout << "Conflicto raiz hija B: robots " << cB.a1 << " y " << cB.a2
-            << ", celda " << cB.celda << ", t = " << cB.t
-            << ", desde " << cB.desde << endl;
-
-
-     vector<vector<int>> solucion;
-     if (cbs(m, agentes, solucion)) {
-    for (int i = 0; i < solucion.size(); i++) {
-        cout << "Robot " << i << ": ";
-        for (int celda : solucion[i]) cout << celda << " ";
-        cout << endl;
-    }
+        cout << "Solucion CBS valida: " << validarSolucion(m, agentes, solucion) << endl;
     } else {
-    cout << "Sin solucion" << endl;
+        cout << "Sin solucion" << endl;
     }
-
-    return 0;
-
-
-
 }
+
+
+
+
+
+
+        
+    
 
 
 
